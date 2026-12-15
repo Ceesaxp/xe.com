@@ -12,11 +12,14 @@ Go 1.26 or newer (`go build .`). The pinned `golang.org/x/net` needs it.
 ## Application Options
 
 ```
-  -f, --from-ccy      Convert FROM, dafaults to RUB (default: RUB)
-  -t, --to-ccy        Convert TO, dafaults to USD (default: USD)
-  -d, --date=         Date to get the rate for, must be in YYYY-MM-DD format
-  -s, --strip-extras  Strip the trailing zeros from the result
-  -a, --amount        Amount to convert, defaults to 1 (default: 1)
+  -f, --from-ccy      Convert FROM, defaults to RUB (default: RUB)
+  -t, --to-ccy        Convert TO, defaults to USD (default: USD)
+  -d, --date          Date to get the rate for, must be in YYYY-MM-DD format
+  -s, --strip-extra   Returns only the rate, good for use for shell scripting
+  -a, --amount        Optionally, provide amount to convert
+  -m, --math <expr>   Calculate the amount from the expression <expr>, then treat as -a
+  -R, --show-rate     Always show rate
+  -v, --version       Print version information and quit
 ```
 
 Short form of `xe.com <DATE>` or `xe.com <FROM> <TO> <DATE>` are also supported.
@@ -71,3 +74,17 @@ asking for today's date returns `Not Found`.
 `xe.com rub eur 20220510 1234.56`
 
 > \# will convert from RUB amount of 1234.56 to EUR with a rate as of 10 May 2022
+
+## Supported Currencies
+
+The tool supports common ISO 4217 currency codes including:
+- USD (US Dollar)
+- EUR (Euro) 
+- GBP (British Pound)
+- JPY (Japanese Yen)
+- AUD (Australian Dollar)
+- CAD (Canadian Dollar)
+- CHF (Swiss Franc)
+- CNY (Chinese Yuan)
+- RUB (Russian Ruble)
+- INR (Indian Rupee)
