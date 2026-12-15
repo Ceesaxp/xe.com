@@ -12,7 +12,7 @@ import (
 
 	flag "github.com/spf13/pflag"
 
-	"github.com/gocolly/colly"
+	"github.com/gocolly/colly/v2"
 )
 
 var version = "0.0.3"
@@ -52,7 +52,17 @@ type CurrencyPair struct {
 	RateDate string
 }
 
-// Crawl fetches page and parses rate info from it
+// userAgent identifies this tool to xe.com. Colly's default user agent is
+// rejected by xe.com's CDN with a 403, so we send an honest identifying string
+// instead. XE_USER_AGENT overrides it should this one get blocked too.
+func userAgent() string {
+	if ua := os.Getenv("XE_USER_AGENT"); ua != "" {
+		return ua
+	}
+	return "xe.com-cli/" + version
+}
+
+// Crawl fetch a page and parse rate info from it
 func Crawl(cf string, ct string, dt string) (CurrencyPair, error) {
 	// Validate date format first
 	if _, err := time.Parse("2006-01-02", dt); err != nil {
@@ -65,31 +75,32 @@ func Crawl(cf string, ct string, dt string) (CurrencyPair, error) {
 
 	c := colly.NewCollector(
 		colly.AllowedDomains("www.xe.com"),
+		colly.UserAgent(userAgent()),
 	)
 
 	var cp CurrencyPair
-	var scrapeErr error
+	var rateErr error
 
 	c.OnHTML("div#table-section > section > div > div > table > tbody > tr", func(e *colly.HTMLElement) {
 		if e.ChildText("th > a") == ct {
+			rate, err := strconv.ParseFloat(e.ChildText("td:nth-of-type(2)"), 64)
+			if err != nil {
+				rateErr = fmt.Errorf("cannot read the %s/%s rate from xe.com: %w", cf, ct, err)
+				return
+			}
 			cp.CcyFrom = cf
 			cp.CcyTo = ct
 			cp.RateDate = dt
-			rate, err := strconv.ParseFloat(e.ChildText("td:nth-of-type(2)"), 64)
-			if err != nil {
-				scrapeErr = fmt.Errorf("failed to parse rate: %w", err)
-				return
-			}
 			cp.Rate = rate
 		}
 	})
 
 	if err := c.Visit(xeUrl); err != nil {
-		return cp, fmt.Errorf("failed to fetch %s: %w", xeUrl, err)
+		return CurrencyPair{}, fmt.Errorf("unable to fetch %s: %w", xeUrl, err)
 	}
 
-	if scrapeErr != nil {
-		return cp, scrapeErr
+	if rateErr != nil {
+		return CurrencyPair{}, rateErr
 	}
 
 	if cp.CcyFrom == "" {
@@ -136,7 +147,6 @@ func ParseDate(RateDate string) (string, error) {
 		st = st + "-" + match[2] + "-" + match[3]
 
 		_, err := time.Parse("2006-01-02", st)
-
 		if err != nil {
 			log.Print(err)
 			return "", err
@@ -283,11 +293,26 @@ func main() {
         ShowHelp()
     }
 
-    rates, err := Crawl(opts.FromCCY, opts.ToCCY, rd)
-    if err != nil {
-        log.Print(err)
-        ShowHelp()
-    }
+	if err != nil {
+		log.Print(err, "Wrong date format, must be YYYY-MM-DD, got: ", opts.RateDate)
+		ShowHelp()
+	} else {
+		rates, err = Crawl(opts.FromCCY, opts.ToCCY, rd)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 
-    formatOutput(opts, rates)
+	// note that we use 8-digit precision here, while we may be getting more than 8 decimals
+	if opts.Strip {
+		fmt.Printf("%.8f\n", rates.Rate)
+	} else if opts.ConvertAmount > 0 {
+		fmt.Printf("%s %s %.2f = %s %.2f", opts.RateDate, opts.FromCCY, opts.ConvertAmount,
+			opts.ToCCY, opts.ConvertAmount*rates.Rate)
+		if opts.ShowRate {
+			fmt.Printf(" (rate: %.8f)\n", rates.Rate)
+		}
+	} else {
+		fmt.Printf("%s rate: %.8f %s per 1 %s\n", rd, rates.Rate, rates.CcyFrom, rates.CcyTo)
+	}
 }

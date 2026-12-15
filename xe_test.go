@@ -1,6 +1,8 @@
 package main
 
 import (
+	"math"
+	"strings"
 	"testing"
 	"time"
 	"strings"
@@ -115,37 +117,66 @@ func TestValidateOptions(t *testing.T) {
 	}
 }
 
+func TestUserAgentIsNotCollyDefault(t *testing.T) {
+	t.Setenv("XE_USER_AGENT", "")
+
+	got := userAgent()
+
+	if got == "" {
+		t.Fatal("user agent is empty, xe.com's CDN rejects the colly default")
+	}
+	if strings.Contains(strings.ToLower(got), "colly") {
+		t.Errorf("user agent %q looks like the colly default, which xe.com answers with 403", got)
+	}
+}
+
+func TestUserAgentHonoursEnvironmentOverride(t *testing.T) {
+	t.Setenv("XE_USER_AGENT", "my-own-agent/1.0")
+
+	if got := userAgent(); got != "my-own-agent/1.0" {
+		t.Errorf("got %q, wanted the value of XE_USER_AGENT", got)
+	}
+}
+
+// TestCrawl talks to xe.com, so it is skipped under -short.
 func TestCrawl(t *testing.T) {
-	tests := []struct {
-		name    string
-		from    string
-		to      string
-		date    string
-		wantErr bool
-	}{
-		{"valid request", "RUB", "USD", "2023-01-02", false},
-		{"case insensitive", "rub", "usd", "2023-01-02", false}, 
-		{"invalid date", "RUB", "USD", "2023-13-99", true},
-		{"too old date", "RUB", "USD", "2003-01-02", true},
+	if testing.Short() {
+		t.Skip("skipping test that fetches from xe.com")
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := Crawl(tt.from, tt.to, tt.date)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("Crawl() error = %v, wantErr %v", err, tt.wantErr)
+	var args = []struct {
+		name     string
+		cf       string
+		ct       string
+		dt       string
+		wantRate float64
+		wantErr  bool
+	}{
+		{"knownPair", "USD", "EUR", "2013-01-02", 0.75779724050467, false},
+		{"lowerCaseCurrencies", "usd", "eur", "2013-01-02", 0.75779724050467, false},
+		{"impossibleDate", "USD", "EUR", "2013-13-02", 0, true},
+		{"unknownTargetCurrency", "USD", "ZZZ", "2013-01-02", 0, true},
+		{"currencyXeNoLongerPublishes", "RUB", "USD", "2013-01-02", 0, true},
+	}
+
+	for _, arg := range args {
+		t.Run(arg.name, func(t *testing.T) {
+			got, err := Crawl(arg.cf, arg.ct, arg.dt)
+
+			if arg.wantErr {
+				if err == nil {
+					t.Fatalf("got rate %v, wanted an error", got.Rate)
+				}
 				return
 			}
-			if !tt.wantErr {
-				if strings.ToUpper(result.CcyFrom) != strings.ToUpper(tt.from) || 
-				   strings.ToUpper(result.CcyTo) != strings.ToUpper(tt.to) || 
-				   result.RateDate != tt.date {
-					t.Errorf("Crawl() = %+v, expected currencies %s/%s and date %s", 
-						result, tt.from, tt.to, tt.date)
-				}
-				if result.Rate == 0 {
-					t.Error("Crawl() returned zero rate for valid request")
-				}
+			if err != nil {
+				t.Fatalf("got error %v, wanted rate %v", err, arg.wantRate)
+			}
+			if math.Abs(got.Rate-arg.wantRate) > 1e-9 {
+				t.Errorf("got rate %v, wanted %v", got.Rate, arg.wantRate)
+			}
+			if got.RateDate != arg.dt {
+				t.Errorf("got date %q, wanted %q", got.RateDate, arg.dt)
 			}
 		})
 	}
